@@ -409,6 +409,54 @@ export const createStudentSummary = asyncHandler(async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+// GET /api/summary?classroomId=... — teacher's "Saved Summaries" list
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns metadata for every summary this teacher has generated for the
+ * given classroom, newest first. Intentionally OMITS `body` + `perStudent`
+ * to keep the payload tiny — the dashboard section only needs date range,
+ * kind, item count, and created-at to render the grouped list; the full
+ * payload is fetched on click via getSummaryById.
+ */
+export const listSummariesByClassroom = asyncHandler(async (req, res) => {
+  const teacherId = req.user?._id || req.user?.id;
+  if (!teacherId) return res.status(401).json({ error: "Authenticated teacher required" });
+  const { classroomId } = req.query || {};
+  if (!classroomId || !mongoose.Types.ObjectId.isValid(classroomId)) {
+    return res.status(400).json({ error: "classroomId query param required" });
+  }
+  // Teacher-scoped. Admin impersonation / support access would need a
+  // different endpoint or an explicit override — we don't leak summaries
+  // across teachers even inside the same classroom.
+  const docs = await SummaryReport.find({
+    classroomId: new mongoose.Types.ObjectId(String(classroomId)),
+    teacherId,
+  })
+    .select("_id kind classroomId dateRange selectedItems instructionLanguage perStudent aiCallCount createdAt")
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const items = docs.map((doc) => ({
+    id: String(doc._id),
+    kind: doc.kind,
+    dateRange: {
+      start: doc.dateRange?.start || null,
+      end: doc.dateRange?.end || null,
+    },
+    itemCount:
+      (doc.selectedItems?.lessonIds?.length || 0) +
+      (doc.selectedItems?.assignmentTaskIds?.length || 0) +
+      (doc.selectedItems?.testTaskIds?.length || 0),
+    studentCount: Array.isArray(doc.perStudent) ? doc.perStudent.length : 0,
+    instructionLanguage: doc.instructionLanguage || "English",
+    aiCallCount: doc.aiCallCount || 0,
+    createdAt: doc.createdAt || null,
+  }));
+  return res.json({ ok: true, data: items });
+});
+
+// ---------------------------------------------------------------------------
 // GET /api/summary/:id — teacher re-opens a prior summary
 // ---------------------------------------------------------------------------
 

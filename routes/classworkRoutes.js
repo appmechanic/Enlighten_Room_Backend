@@ -4,6 +4,7 @@ import { dispatchLessonReportLinks } from "../controllers/tokenizedReportControl
 import { uploadClasswork } from "../utils/multer.js";
 import { requireUsageBudget } from "../middleware/requireUsageBudget.js";
 import { enforceStorageQuota } from "../middleware/enforceStorageQuota.js";
+import auth_token from "../middleware/auth_token.js";
 
 const resolveTeacherFromRoomParam = (req) =>
   resolveTeacherIdForRoom(req.params?.roomId);
@@ -33,7 +34,11 @@ router.get("/questions/:roomId", getQuestions);
 router.get("/staged/:roomId", getStagedQuestions);
 router.patch("/:questionId/release", releaseQuestion);
 router.get("/answers-overview/:roomId", viewAllAnswers);
-router.get("/student-report/:roomId/:studentId", getStudentLessonReport);
+// Teacher-authed. Scope enforcement happens inside getStudentLessonReport
+// (student self, parent-of, teacher-of-room, or admin). Was previously
+// public — anyone with a (roomId, studentId) pair could pull the full
+// per-student lesson report.
+router.get("/student-report/:roomId/:studentId", auth_token, getStudentLessonReport);
 // Download all answers as a report (JSON)
 router.get("/download-csv-report/:roomId", downloadAllAnswersCsvReport);
 // Task 2: route path unchanged for frontend compat (SendReportModal POSTs here),

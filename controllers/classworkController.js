@@ -6,6 +6,7 @@ import ClassworkAiReport from '../models/ClassworkAiReportModel.js';
 import Classroom from '../models/classroomModel.js';
 import Session from '../models/SessionModel.js';
 import Lesson from '../models/LessonModel.js';
+import User from '../models/user.js';
 import {
   getClassworkAiFeedback,
   getClassworkAiFeedbackStream,
@@ -1734,6 +1735,44 @@ export const getStudentLessonReport = async (req, res) => {
       return res
         .status(400)
         .json({ message: 'roomId and studentId are required.' });
+    }
+
+    // Scope check — this endpoint is behind auth_token, so req.user is
+    // always set. Only the student themselves, their linked parent, the
+    // teacher of the classroom this room belongs to, or an admin may read
+    // the per-student lesson report. Returns 403 otherwise.
+    const requester = req.user;
+    if (!requester?._id) {
+      return res.status(401).json({ message: 'Authentication required.' });
+    }
+    const requesterId = String(requester._id);
+    let allowed = false;
+    if (requester.isAdmin) {
+      allowed = true;
+    } else if (requesterId === String(studentId)) {
+      // Student reading their own report.
+      allowed = true;
+    } else {
+      // Parent reading their child's report — User.parentId on the student
+      // points at the parent User.
+      const student = await User.findById(studentId).select('parentId').lean();
+      if (
+        student?.parentId &&
+        String(student.parentId) === requesterId
+      ) {
+        allowed = true;
+      } else {
+        // Teacher reading one of their classroom's student reports.
+        const teacherIdForRoom = await resolveTeacherIdForRoom(roomId).catch(() => null);
+        if (teacherIdForRoom && String(teacherIdForRoom) === requesterId) {
+          allowed = true;
+        }
+      }
+    }
+    if (!allowed) {
+      return res.status(403).json({
+        message: 'You are not permitted to view this student report.',
+      });
     }
 
     const lessons = await Lesson.find({ roomId })

@@ -442,34 +442,19 @@ export const viewLessonReportByToken = async (req, res) => {
     return res.status(200).json({
       // Mirror the shape of getStudentLessonReport({ lessons: [...] }) but
       // always exactly ONE lesson. Keeps the React LessonReportView generic.
+      //
+      // classReport is intentionally OMITTED from this public response.
+      // It contains nextLessonStrategy and targetedHomework which are
+      // teacher-only planning notes — students and parents receiving the
+      // emailed link must not see them. The authenticated
+      // getStudentLessonReport still returns classReport for the teacher
+      // dashboard.
       lessons: [
         {
           name: lesson.name,
           status: lesson.status,
           startedAt: lesson.startedAt,
           endedAt: lesson.endedAt,
-          classReport:
-            lesson.classReport && lesson.classReport.generatedAt
-              ? {
-                  studentDifficulties: Array.isArray(
-                    lesson.classReport.studentDifficulties
-                  )
-                    ? lesson.classReport.studentDifficulties
-                    : [],
-                  nextLessonStrategy: Array.isArray(
-                    lesson.classReport.nextLessonStrategy
-                  )
-                    ? lesson.classReport.nextLessonStrategy
-                    : [],
-                  targetedHomework: Array.isArray(
-                    lesson.classReport.targetedHomework
-                  )
-                    ? lesson.classReport.targetedHomework
-                    : [],
-                  generatedAt: lesson.classReport.generatedAt,
-                  model: lesson.classReport.model || "",
-                }
-              : null,
           questions: projectedQuestions,
         },
       ],

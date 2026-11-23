@@ -11,6 +11,7 @@ import {
   createClassSummary,
   createStudentSummary,
   getSummaryById,
+  listSummariesByClassroom,
 } from "../controllers/summaryReportController.js";
 
 const router = express.Router();
@@ -27,6 +28,12 @@ router.post("/class", createClassSummary);
 // POST /api/summary/student — generate per-student summaries, optionally
 // dispatch emails to students/parents via tokenized 90-day links.
 router.post("/student", createStudentSummary);
+
+// GET /api/summary?classroomId=... — teacher's Saved Summaries list for
+// a classroom. Teacher-scoped, metadata-only (click a row to fetch full
+// body via /:id below). Declared BEFORE /:id so Express doesn't route
+// a query-shaped request to the id matcher.
+router.get("/", listSummariesByClassroom);
 
 // GET /api/summary/:id — teacher re-opens a prior summary (both kinds).
 router.get("/:id", getSummaryById);
