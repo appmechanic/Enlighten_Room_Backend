@@ -229,20 +229,28 @@ export const bulkCreateSchoolTeachers = async (req, res) => {
       });
     }
 
+    // Per-row outcome mirrors bulkCreateStudents so the UI's shared
+    // <BulkUploadResult /> can render it. `truncated` rows show up in
+    // `skipped[]` with reason="Seat limit reached" instead of being tracked
+    // separately — gives the SA a single list to reconcile.
+    const results = { created: [], skipped: [] };
     const docsToInsert = [];
     const emailsToSend = [];
-    const skippedExisting = [];
-    let truncated = 0;
 
     for (const t of parsedTeachers) {
+      const normalizedEmail = String(t.email).trim().toLowerCase();
       if (docsToInsert.length >= remaining) {
-        truncated++;
+        results.skipped.push({
+          email: normalizedEmail,
+          reason: "Seat limit reached",
+        });
         continue;
       }
-      const normalizedEmail = String(t.email).trim().toLowerCase();
-      const existing = await User.findOne({ email: normalizedEmail }).lean();
+      const existing = await User.findOne({ email: normalizedEmail })
+        .select("_id")
+        .lean();
       if (existing) {
-        skippedExisting.push(normalizedEmail);
+        results.skipped.push({ email: normalizedEmail, reason: "Email exists" });
         continue;
       }
       const plainPassword = generateStrongPassword(10);
@@ -271,16 +279,24 @@ export const bulkCreateSchoolTeachers = async (req, res) => {
     }
 
     if (!docsToInsert.length) {
-      return res.status(400).json({
-        success: false,
+      return res.status(200).json({
+        success: true,
         message:
           "No new teachers were created — all emails already exist or seat cap reached.",
-        skippedExisting,
-        truncated,
+        totalCreated: 0,
+        totalSkipped: results.skipped.length,
+        results,
+        seats: {
+          used,
+          limit: Number.isFinite(limit) ? limit : null,
+        },
       });
     }
 
-    const created = await User.insertMany(docsToInsert);
+    const inserted = await User.insertMany(docsToInsert);
+    inserted.forEach((doc) => {
+      results.created.push({ email: doc.email, _id: doc._id });
+    });
 
     emailsToSend.forEach((info, index) => {
       const delay = index * 5000;
@@ -288,22 +304,19 @@ export const bulkCreateSchoolTeachers = async (req, res) => {
         try {
           await sendTeacherWelcomeEmail(info);
         } catch (err) {
-          console.error(
-            "welcome email failed:",
-            info.email,
-            err.message
-          );
+          console.error("welcome email failed:", info.email, err.message);
         }
       }, delay);
     });
 
     return res.status(201).json({
       success: true,
-      totalCreated: created.length,
-      skippedExisting,
-      truncated,
+      message: `Processed ${parsedTeachers.length} rows. Created ${results.created.length}, skipped ${results.skipped.length}.`,
+      totalCreated: results.created.length,
+      totalSkipped: results.skipped.length,
+      results,
       seats: {
-        used: used + created.length,
+        used: used + results.created.length,
         limit: Number.isFinite(limit) ? limit : null,
       },
     });

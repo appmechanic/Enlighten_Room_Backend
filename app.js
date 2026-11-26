@@ -263,6 +263,10 @@ app.use("/api/alerts", focusAlertRoutes);
 app.use("/api/partners", partnerRoutes);
 //
 app.use("/uploads", express.static("uploads"));
+// Task 5: static sample XLSX files served under /samples/* so the four bulk
+// upload dialogs can offer a "Download sample file" link. Files are generated
+// by scripts/generateBulkUploadSamples.js and committed under public/samples/.
+app.use("/samples", express.static("public/samples"));
 
 // Health Check Endpoint
 app.get("/health", (req, res) => {

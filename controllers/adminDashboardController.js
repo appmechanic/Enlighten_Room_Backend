@@ -137,13 +137,16 @@ export async function bulkCreateTeachers(req, res) {
         .json({ error: "No valid teacher rows found in the Excel file." });
     }
 
+    // Per-row outcome, same shape as bulkCreateStudents so the frontend's
+    // shared <BulkUploadResult /> panel can render both.
+    const results = { created: [], skipped: [] };
     const docsToInsert = [];
     const emailsToSend = [];
 
     for (const t of parsedTeachers) {
-      const existing = await User.findOne({ email: t.email });
+      const existing = await User.findOne({ email: t.email }).select("_id").lean();
       if (existing) {
-        // skip existing emails
+        results.skipped.push({ email: t.email, reason: "Email exists" });
         continue;
       }
 
@@ -173,12 +176,18 @@ export async function bulkCreateTeachers(req, res) {
     }
 
     if (!docsToInsert.length) {
-      return res.status(400).json({
-        error: "All emails already exist or invalid. No new teacher created.",
+      return res.status(200).json({
+        message: "No new teachers created — all emails already exist.",
+        totalCreated: 0,
+        totalSkipped: results.skipped.length,
+        results,
       });
     }
 
-    const created = await User.insertMany(docsToInsert);
+    const inserted = await User.insertMany(docsToInsert);
+    inserted.forEach((doc) => {
+      results.created.push({ email: doc.email, _id: doc._id });
+    });
 
     // Email sending with 5-second delay
     emailsToSend.forEach((info, index) => {
@@ -197,9 +206,10 @@ export async function bulkCreateTeachers(req, res) {
     });
 
     return res.status(201).json({
-      message:
-        "Teachers created successfully. Welcome emails are being sent with 5-second delay.",
-      totalCreated: created.length,
+      message: `Processed ${parsedTeachers.length} rows. Created ${results.created.length}, skipped ${results.skipped.length}.`,
+      totalCreated: results.created.length,
+      totalSkipped: results.skipped.length,
+      results,
     });
   } catch (error) {
     console.error("bulkCreateTeachers error:", error);

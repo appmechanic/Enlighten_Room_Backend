@@ -39,8 +39,12 @@ export function parseStudentsFromExcel(buffer) {
   });
   if (!aoa.length) return [];
 
+  // Case- and separator-insensitive header detection: accept "First Name",
+  // "first_name", "firstName", etc. as the firstName column.
   const isHeaderRow = (row) => {
-    const normalized = row.map((cell) => String(cell).trim().toLowerCase());
+    const normalized = row.map((cell) =>
+      String(cell).trim().toLowerCase().replace(/[\s_-]+/g, "")
+    );
     return normalized.includes("firstname") && normalized.includes("email");
   };
 
@@ -67,13 +71,15 @@ export function parseStudentsFromExcel(buffer) {
     })
     .filter(Boolean);
 
-  // Case-insensitive column lookup so teachers don't have to match exact
-  // capitalisation ("First Name" vs "firstName" vs "FIRSTNAME").
+  // Case- and separator-insensitive lookup so teachers don't have to match
+  // exact capitalisation. Strips spaces, underscores, and dashes so
+  // "First Name" / "first_name" / "first-name" / "firstName" all resolve.
   const pick = (row, ...aliases) => {
+    const norm = (s) => String(s).toLowerCase().replace(/[\s_-]+/g, "");
     for (const alias of aliases) {
-      const wanted = alias.toLowerCase();
+      const wanted = norm(alias);
       for (const key of Object.keys(row)) {
-        if (key.toLowerCase().replace(/\s+/g, "") === wanted) return row[key];
+        if (norm(key) === wanted) return row[key];
       }
     }
     return "";
