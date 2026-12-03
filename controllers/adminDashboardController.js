@@ -362,6 +362,19 @@ export async function bulkCreateStudents(req, res) {
       );
 
       try {
+        // When a teacher uploads students through /api/students/bulk-upload,
+        // the uploader IS the owning teacher — attach them as `teacherId` +
+        // `teacherIds[0]` so the student shows up in the teacher's "My
+        // Students" list (which filters by $or: [teacherId, teacherIds]).
+        // Admin uploads keep the existing behaviour: teacherId only set
+        // when the sheet carries a `teacherEmail` that matches an existing
+        // teacher. If both apply (unusual: teacher sheet with teacherEmail
+        // column), the explicit teacherEmail wins.
+        const explicitTeacherId = teacherByEmail.get(row.teacherEmail);
+        const uploaderIsTeacher = req.user?.userRole === "teacher";
+        const defaultTeacherId = uploaderIsTeacher ? req.user._id : undefined;
+        const assignedTeacherId = explicitTeacherId || defaultTeacherId;
+
         // Uses `new User(...).save()` (not insertMany) so mongoose validators
         // fire per-doc — insertMany silently drops invalid docs otherwise.
         const user = new User({
@@ -381,7 +394,8 @@ export async function bulkCreateStudents(req, res) {
           country: row.country,
           language: row.language,
           parentId: parentByEmail.get(row.parentEmail) || undefined,
-          teacherId: teacherByEmail.get(row.teacherEmail) || undefined,
+          teacherId: assignedTeacherId || undefined,
+          teacherIds: assignedTeacherId ? [assignedTeacherId] : [],
           referedBy: req.user?._id,
         });
         await user.save();
