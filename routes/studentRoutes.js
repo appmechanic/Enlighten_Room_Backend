@@ -22,7 +22,6 @@ import auth_key_header from "../middleware/auth_key_header.js";
 import auth_token from "../middleware/auth_token.js";
 import auth_admin from "../middleware/auth_admin.js";
 import checkRoles from "../middleware/check_roles.js";
-import { requireFeatureFlag } from "../middleware/requirePlan.js";
 
 const router = express.Router();
 // Helper to allow only teacher or admin
@@ -39,9 +38,9 @@ const allowTeacherOrAdmin = (req, res, next) => {
 // Teacher-scoped Excel/Google Sheets import. Students created here are
 // attributed to the teacher via `referedBy: req.user._id` (already done
 // by bulkCreateStudents). Same body shape as the admin endpoint:
-// multipart file OR JSON { excelUrl }. Gated by the `excelImport`
-// feature flag on the teacher's plan; also enforces `maxStudents` cap
-// inside the controller.
+// multipart file OR JSON { excelUrl }. Not plan-gated per Francis — any
+// teacher on any plan can bulk-upload students. The `maxStudents` cap
+// still enforced inside the controller.
 router.post(
   "/bulk-upload",
   auth_key_header,
@@ -53,7 +52,6 @@ router.post(
       .status(403)
       .json({ error: "Access denied. Teacher or Admin only." });
   },
-  requireFeatureFlag("excelImport"),
   excelUploadMiddleware,
   bulkCreateStudents
 );

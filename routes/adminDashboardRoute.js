@@ -23,23 +23,24 @@ import {
 } from "../controllers/adminTeacherLimitsController.js";
 import auth_admin from "../middleware/auth_admin.js";
 import auth_key_header from "../middleware/auth_key_header.js";
-import { requireFeatureFlag } from "../middleware/requirePlan.js";
 
 const router = Router();
 
 // POST /api/admin/teachers/bulk-upload
 // Accepts: multipart/form-data (file) OR JSON with { excelUrl }
+// Not plan-gated per Francis: admin bulk upload must work regardless of
+// subscription state. (Previously required featureFlags.excelImport.)
 router.post(
   "/teachers/bulk-upload",
   auth_admin,
   auth_key_header,
-  requireFeatureFlag("excelImport"),
   excelUploadMiddleware,
   bulkCreateTeachers
 );
 
 // POST /api/admin/students/bulk-upload
-// Same shape as the teacher bulk-upload. Excel columns:
+// Same shape as the teacher bulk-upload. Not plan-gated per Francis.
+// Excel columns:
 //   firstName, lastName, email, date_of_birth (required)
 //   phone, gender, age, city, country, language (optional)
 //   parentEmail, teacherEmail (optional — resolved to references)
@@ -47,7 +48,6 @@ router.post(
   "/students/bulk-upload",
   auth_admin,
   auth_key_header,
-  requireFeatureFlag("excelImport"),
   excelUploadMiddleware,
   bulkCreateStudents
 );
