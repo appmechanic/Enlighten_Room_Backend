@@ -19,6 +19,28 @@ function fillBlanksAllMatch(studentArr, correctArr) {
   return true;
 }
 
+// Task 8 (Francis, 2026-12): live-class fill-blank fast path kept failing
+// because teachers often create the question without filling the correct-
+// answer textarea. The precompute step DOES derive a canonical answer
+// (saved as `derivedCorrectAnswer` on the Classwork doc) — this helper
+// turns that derived string into an array the same shape as the student's
+// answer so fillBlanksAllMatch can compare them. Splits on commas / "and"
+// / newlines so multi-blank derivations like "14, 20, 5" work.
+function parseDerivedAnswerToArray(derivedCorrectAnswer, studentArrLength) {
+  if (typeof derivedCorrectAnswer !== "string") return null;
+  const raw = derivedCorrectAnswer.trim();
+  if (!raw) return null;
+  // Single blank → single-element array.
+  if (studentArrLength === 1) return [raw];
+  // Multi-blank → split on common delimiters.
+  const parts = raw
+    .split(/\s*(?:,|;|\band\b|\n)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === studentArrLength) return parts;
+  return null;
+}
+
 function pickFirstName(studentName) {
   const raw = String(studentName || "").trim();
   if (!raw) return "";
@@ -66,14 +88,16 @@ function buildCannedCorrectResult({ studentName }) {
 export function tryFastPathAiResult({
   answer,
   correctAnswer,
+  derivedCorrectAnswer,
   format,
   studentName,
   isFollowUp,
 }) {
   if (isFollowUp) return null;
-  if (!format || correctAnswer == null) return null;
+  if (!format) return null;
 
   if (format === "mcq" || format === "textbox") {
+    if (correctAnswer == null) return null;
     if (serverSideEquivalenceMatches(answer, correctAnswer, format)) {
       return buildCannedCorrectResult({ studentName });
     }
@@ -81,8 +105,23 @@ export function tryFastPathAiResult({
   }
 
   if (format === "fill-blanks") {
+    // Teacher's explicit list wins when present.
     if (fillBlanksAllMatch(answer, correctAnswer)) {
       return buildCannedCorrectResult({ studentName });
+    }
+    // Task 8 fallback: live-class questions often ship with an empty
+    // correctAnswer because the teacher didn't fill the textarea. The
+    // precompute step writes a canonical answer to derivedCorrectAnswer —
+    // reparse it into an array matching the student's shape so we can
+    // still short-circuit the obvious-correct case without Gemini.
+    if (Array.isArray(answer) && answer.length > 0) {
+      const derivedArr = parseDerivedAnswerToArray(
+        derivedCorrectAnswer,
+        answer.length,
+      );
+      if (derivedArr && fillBlanksAllMatch(answer, derivedArr)) {
+        return buildCannedCorrectResult({ studentName });
+      }
     }
     return null;
   }

@@ -2709,6 +2709,10 @@ export const submitAnswer = async (req, res) => {
       const fastPathResult = tryFastPathAiResult({
         answer: ctx.normalizedAnswer,
         correctAnswer: ctx.question.correctAnswer,
+        // Task 8: pass the precompute-derived answer so fill-blanks
+        // without an explicit teacher-set correctAnswer can still
+        // short-circuit the obvious-correct case.
+        derivedCorrectAnswer: ctx.question.derivedCorrectAnswer,
         format: ctx.question.format,
         studentName: ctx.studentName,
         isFollowUp: ctx.isFollowUp,
@@ -2893,6 +2897,10 @@ export const submitAnswerStream = async (req, res) => {
       const fastPathResult = tryFastPathAiResult({
         answer: ctx.normalizedAnswer,
         correctAnswer: ctx.question.correctAnswer,
+        // Task 8: pass the precompute-derived answer so fill-blanks
+        // without an explicit teacher-set correctAnswer can still
+        // short-circuit the obvious-correct case.
+        derivedCorrectAnswer: ctx.question.derivedCorrectAnswer,
         format: ctx.question.format,
         studentName: ctx.studentName,
         isFollowUp: ctx.isFollowUp,
