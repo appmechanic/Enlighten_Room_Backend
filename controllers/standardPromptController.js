@@ -114,6 +114,7 @@ function serializeDoc(doc) {
     ),
     emailPrompt: doc?.emailPrompt || "",
     creatingAssignmentPrompt: doc?.creatingAssignmentPrompt || "",
+    creatingTestPrompt: doc?.creatingTestPrompt || "",
     classSummaryPrompt: doc?.classSummaryPrompt || "",
     studentSummaryPrompt: doc?.studentSummaryPrompt || "",
     models: {
@@ -148,6 +149,7 @@ export const upsertStandardPrompts = asyncHandler(async (req, res) => {
     reportPrompt,
     emailPrompt,
     creatingAssignmentPrompt,
+    creatingTestPrompt,
     classSummaryPrompt,
     studentSummaryPrompt,
     models,
@@ -180,6 +182,7 @@ export const upsertStandardPrompts = asyncHandler(async (req, res) => {
     reportPromptSections: reportSections,
     emailPrompt: (emailPrompt || "").trim(),
     creatingAssignmentPrompt: (creatingAssignmentPrompt || "").trim(),
+    creatingTestPrompt: (creatingTestPrompt || "").trim(),
     classSummaryPrompt: (classSummaryPrompt || "").trim(),
     studentSummaryPrompt: (studentSummaryPrompt || "").trim(),
     updatedBy: userId || null,
