@@ -26,6 +26,17 @@ export async function sendTeacherWelcomeEmail({ email, name, password }) {
     process.env.NODEMAILER_EMAIL ||
     '"EnlightenRoom" <no-reply@enlightenroom.com>';
 
+  // Login URL base. Env override so dev/staging can point at a different
+  // host. Prod default is the live customer-facing domain — the earlier
+  // hard-coded enlightenmenthub.com was left over from an old staging
+  // environment and sent recipients to a sign-in page whose auth DB
+  // wasn't the same as production, so credentials failed even when
+  // correctly copied. Password lookalike risk (lowercase `l` vs uppercase
+  // `I`) is also handled by wrapping the password in a monospace span so
+  // the recipient can tell them apart.
+  const loginBase = (process.env.APP_BASE_URL || "https://enlightenroom.com").replace(/\/+$/, "");
+  const loginUrl = `${loginBase}/login`;
+
   const mailOptions = {
     from: fromEmail,
     to: email,
@@ -34,9 +45,9 @@ export async function sendTeacherWelcomeEmail({ email, name, password }) {
       <p>Hi ${name || "Teacher"},</p>
       <p>Your teacher account has been created on <strong>EnlightenRoom</strong>.</p>
       <p><strong>Login Email:</strong> ${email}<br/>
-      <strong>Password:</strong> ${password}</p>
+      <strong>Password:</strong> <span style="font-family: Menlo, Consolas, 'Courier New', monospace; letter-spacing: 0.5px;">${password}</span></p>
       <p>Please login and change your password after first login.</p>
-      <p>Login here: <a href="https://enlightenmenthub.com/login" target="_blank">https://enlightenmenthub.com/login</a></p>
+      <p>Login here: <a href="${loginUrl}" target="_blank">${loginUrl}</a></p>
       <p>Best regards,<br/>EnlightenRoom Team</p>
     `,
   };
