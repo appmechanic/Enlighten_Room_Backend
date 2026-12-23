@@ -61,13 +61,30 @@ export function effectiveMonthlyWindow(monthKey, resetAt) {
   };
 }
 
+// Resolves the user whose subscription owns this teacher's plan limits.
+// Group teachers (Task 9) look up the group admin's subscription; everyone
+// else looks up their own. Returns the ObjectId to query against.
+async function resolveSubscriptionOwner(teacherOid) {
+  const user = await User.findById(teacherOid)
+    .select("isGroup isGroupAdmin schoolAdminId")
+    .lean();
+  if (user && user.isGroup && !user.isGroupAdmin && user.schoolAdminId) {
+    return user.schoolAdminId;
+  }
+  return teacherOid;
+}
+
 // Reads the active subscription's usageResetAt marker. Returns null when
 // no active subscription exists — callers treat that as "no reset applied".
+// Task 9: for group teachers this reads the group admin's subscription so
+// an SA upgrade mid-month zeroes every group teacher's monthly counters
+// (same semantics as an individual teacher upgrading their own plan).
 export async function getUsageResetAt(teacherId) {
   const teacherOid = toObjectId(teacherId);
   if (!teacherOid) return null;
+  const ownerOid = await resolveSubscriptionOwner(teacherOid);
   const sub = await Subscription.findOne({
-    userId: teacherOid,
+    userId: ownerOid,
     status: "active",
   })
     .select("usageResetAt")
@@ -81,20 +98,54 @@ export async function getUsageResetAt(teacherId) {
 // get their marketing caps enforced. Returns `{}` if even the Free plan is
 // missing — every `limits[field]` read then yields undefined, which the
 // hasLimit check treats as unlimited (fail-open, matching prior behaviour).
+//
+// Task 9 (Francis, 2026-12): group teachers (isGroup && !isGroupAdmin) have
+// no personal subscription — resolve their limits from the group admin's
+// active plan instead. Usage counters are STILL per-teacher (every lesson
+// / session / AI call query above is scoped by this teacher's _id), so
+// each group teacher effectively gets their own bucket against the shared
+// plan's caps. That's Francis's option (b) answer: "avoid arguments when
+// one teacher uses up most of the limits".
+//
+// maxStudents is explicitly nulled out for group teachers — Francis said
+// no school-wide student cap, only maxStudentsPerClass (which is enforced
+// per-class at classroom-create time, untouched here).
 export async function getEffectivePlanLimits(teacherId) {
   const teacherOid = toObjectId(teacherId);
   if (!teacherOid) return {};
+
+  // Need both the group-teacher flag (to strip maxStudents later) AND the
+  // resolved subscription owner. Do a single User read and derive both.
+  const user = await User.findById(teacherOid)
+    .select("isGroup isGroupAdmin schoolAdminId")
+    .lean();
+  const isGroupTeacher =
+    !!(user && user.isGroup && !user.isGroupAdmin && user.schoolAdminId);
+  const lookupUserId = isGroupTeacher ? user.schoolAdminId : teacherOid;
+
   const sub = await Subscription.findOne({
-    userId: teacherOid,
+    userId: lookupUserId,
     status: "active",
   })
     .populate({ path: "planType", select: "limits" })
     .lean();
-  if (sub?.planType?.limits) return sub.planType.limits;
-  const freePlan = await Plan.findOne({ planType: "free" })
-    .select("limits")
-    .lean();
-  return freePlan?.limits || {};
+
+  let limits;
+  if (sub?.planType?.limits) {
+    limits = sub.planType.limits;
+  } else {
+    const freePlan = await Plan.findOne({ planType: "free" })
+      .select("limits")
+      .lean();
+    limits = freePlan?.limits || {};
+  }
+
+  // Group teachers never see a school-wide student cap — null coerces to
+  // "unlimited" inside hasLimit(). Avoids mutating the cached plan object.
+  if (isGroupTeacher && limits) {
+    return { ...limits, maxStudents: null };
+  }
+  return limits;
 }
 
 // null/undefined limit on Plan.limits means "unlimited" per the plan schema.
@@ -385,8 +436,25 @@ export async function getTeacherSubscriptionUsage(teacherId, monthKey) {
   if (!teacherOid) return null;
   const mk = monthKey || currentMonthKey();
 
+  // Task 9: group teachers don't own a subscription — show them the group
+  // admin's plan so the self-service "my plan" view matches what actually
+  // gates their calls (see getEffectivePlanLimits for the enforcement side).
+  // Usage counts below are STILL this teacher's own (per-teacher bucket).
+  const planOwnerUser = await User.findById(teacherOid)
+    .select("isGroup isGroupAdmin schoolAdminId")
+    .lean();
+  const isGroupTeacher = !!(
+    planOwnerUser &&
+    planOwnerUser.isGroup &&
+    !planOwnerUser.isGroupAdmin &&
+    planOwnerUser.schoolAdminId
+  );
+  const subscriptionOwnerId = isGroupTeacher
+    ? planOwnerUser.schoolAdminId
+    : teacherOid;
+
   const subscription = await Subscription.findOne({
-    userId: teacherOid,
+    userId: subscriptionOwnerId,
     status: "active",
   })
     .populate("planType")
@@ -515,7 +583,11 @@ export async function getTeacherSubscriptionUsage(teacherId, monthKey) {
       label: "Students",
       unit: "students",
       used: students,
-      limit: limits.maxStudents,
+      // Task 9: no school-wide student cap for group teachers — Francis
+      // said only maxStudentsPerClass applies. Show their count but no
+      // limit, so the UI renders "unlimited" rather than a hard cap they
+      // never get enforced against.
+      limit: isGroupTeacher ? null : limits.maxStudents,
       period: "cumulative",
     },
     {
