@@ -346,11 +346,40 @@ export async function bulkCreateStudents(req, res) {
         continue;
       }
 
+      // Task 10 (Francis, 2026-12): an email that already has a STUDENT
+      // account should get added to the uploading teacher's roster (via
+      // $addToSet on teacherIds), not skipped. Mirrors createStudent's
+      // "a student is one User doc but can belong to many teachers"
+      // behaviour. No welcome email is sent — the account already has
+      // credentials. Non-student collisions (email is a teacher/parent)
+      // still skip with a clear reason.
       const existing = await User.findOne({ email: row.email })
-        .select("_id")
+        .select("_id userRole")
         .lean();
       if (existing) {
-        results.skipped.push({ email: row.email, reason: "Email exists" });
+        if (existing.userRole !== "student") {
+          results.skipped.push({
+            email: row.email,
+            reason: `Email belongs to a non-student account (${existing.userRole})`,
+          });
+          continue;
+        }
+        const uploaderIsTeacherForExisting = req.user?.userRole === "teacher";
+        const explicitTeacherIdForExisting = teacherByEmail.get(row.teacherEmail);
+        const addToTeacherId =
+          explicitTeacherIdForExisting ||
+          (uploaderIsTeacherForExisting ? req.user._id : null);
+        if (addToTeacherId) {
+          await User.updateOne(
+            { _id: existing._id },
+            { $addToSet: { teacherIds: addToTeacherId } },
+          );
+        }
+        results.created.push({
+          email: row.email,
+          _id: existing._id,
+          reused: true,
+        });
         continue;
       }
 
@@ -437,9 +466,21 @@ export async function bulkCreateStudents(req, res) {
       }, index * 5000);
     });
 
+    // Task 10: `results.created` now mixes newly-created accounts with
+    // existing-student rows that were re-attached to the uploader's
+    // roster. Split the counts in the summary message so the teacher
+    // sees both numbers; the shared BulkUploadResult component on the
+    // frontend still consumes `results.created` + `results.skipped` as
+    // flat lists so the response shape is backwards-compatible.
+    const totalReused = results.created.filter((r) => r.reused).length;
+    const totalNew = results.created.length - totalReused;
+    const reusedNote =
+      totalReused > 0 ? `, re-added ${totalReused} existing student(s)` : "";
     return res.status(201).json({
-      message: `Processed ${parsedStudents.length} rows. Created ${results.created.length}, skipped ${results.skipped.length}.`,
+      message: `Processed ${parsedStudents.length} rows. Created ${totalNew}${reusedNote}, skipped ${results.skipped.length}.`,
       totalCreated: results.created.length,
+      totalNew,
+      totalReused,
       totalSkipped: results.skipped.length,
       results,
     });
