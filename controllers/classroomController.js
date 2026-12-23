@@ -7,6 +7,7 @@ import Session from "../models/SessionModel.js";
 import Lesson from "../models/LessonModel.js";
 import ClassworkModel from "../models/ClassworkModel.js";
 import User from "../models/user.js";
+import { getEffectivePlanLimits } from "../utils/teacherUsage.js";
 
 export const createClassroom = async (req, res) => {
   try {
@@ -32,6 +33,28 @@ export const createClassroom = async (req, res) => {
     });
     if (!teacherExists) {
       return res.status(400).json({ error: "Teacher not found" });
+    }
+
+    // Task 11 follow-up (Dolly, 2026-12): enforce maxClassrooms per teacher.
+    // getEffectivePlanLimits auto-routes group teachers through the group
+    // admin's plan (and leaves individual teachers on their own plan), so
+    // one call covers both audiences. null/undefined cap means unlimited.
+    // Counted per owning teacher so each group teacher gets their own
+    // bucket against the plan — same semantics as Francis's monthly
+    // consumables answer in Task 11.
+    const planLimits = await getEffectivePlanLimits(teacherId);
+    const classroomCap = planLimits?.maxClassrooms;
+    if (classroomCap != null) {
+      const currentCount = await Classroom.countDocuments({ teacherId });
+      if (currentCount >= Number(classroomCap)) {
+        return res.status(402).json({
+          error: "LIMIT_REACHED",
+          dimension: "maxClassrooms",
+          limit: Number(classroomCap),
+          current: currentCount,
+          message: `You've reached your plan's classroom limit (${currentCount}/${classroomCap}). Delete an unused classroom or ask your admin to upgrade the plan.`,
+        });
+      }
     }
 
     // Check if all student IDs exist
