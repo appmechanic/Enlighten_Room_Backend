@@ -152,6 +152,23 @@ const userSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    // Task 9 (Francis, 2026-12) — "group" = school-plan context. Flipped true
+    // on the SA when they subscribe to a School plan, and on every teacher the
+    // SA creates (one-by-one or via Excel). `isGroupAdmin` is SA-only. Named
+    // "group" internally — not "admin" — to avoid confusion with `isAdmin`
+    // (platform admin portal access) which already exists on this model.
+    // Middleware uses these flags to route a group teacher's usage metering
+    // to the group admin's plan limits.
+    isGroup: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    isGroupAdmin: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
     isAdmin: {
       type: Boolean,
       default: false,

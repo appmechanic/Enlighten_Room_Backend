@@ -15,6 +15,7 @@ import Plan from "../models/PlanModel.js";
 import Subscription from "../models/SubscriptionModel.js";
 import PaymentLog from "../models/PaymentLogModel.js";
 import { cancelPreviousSubscription } from "../utils/cancelPreviousSubscription.js";
+import { applyPlanToUser } from "../utils/groupPlanFlags.js";
 
 // Map a Stripe subscription.status to our SubscriptionModel enum
 // ("active" | "inactive" | "cancelled").
@@ -500,6 +501,12 @@ async function handleSubscriptionCreated(event) {
       );
     }
 
+    // Task 9: flip isGroup + isGroupAdmin on the user if they just subscribed
+    // to a School plan. Safe no-op for individual plans.
+    if (saved && plan) {
+      await applyPlanToUser(user._id, plan);
+    }
+
     await logWebhookEvent(
       "customer.subscription.created",
       event.id,
@@ -581,6 +588,12 @@ async function handleSubscriptionUpdated(event) {
       { $set: update },
       { new: true }
     );
+
+    // Task 9: same flag-flip on upgrade path (e.g. individual → school).
+    // Safe no-op when the new plan is individual.
+    if (updated && plan) {
+      await applyPlanToUser(user._id, plan);
+    }
 
     await logWebhookEvent(
       "customer.subscription.updated",

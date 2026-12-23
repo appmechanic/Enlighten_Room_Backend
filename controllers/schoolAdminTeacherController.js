@@ -14,6 +14,54 @@ import { parseTeachersFromExcel } from "../utils/parseTeachersFromExcel.js";
 import { generateStrongPassword } from "../utils/passwordGenerator.js";
 import { sendTeacherWelcomeEmail } from "../utils/emailService.js";
 
+// Task 9 (Francis, 2026-12): classify why a given email is unavailable so
+// the SA sees an actionable message, not a generic "already exists". Three
+// buckets Francis spelled out:
+//   • Already in another SA's roster  → tell the SA the email belongs to
+//     another organisation.
+//   • Has an active individual subscription  → tell the SA the teacher
+//     needs a separate email because the individual subscription would
+//     collide with the group plan's per-teacher metering.
+//   • Anything else (orphan user, student, parent, same-SA re-add) →
+//     the generic "already exists" message.
+// Returns null when the email is free to use.
+async function classifyEmailConflict(normalizedEmail, currentSchoolAdminId) {
+  const existing = await User.findOne({ email: normalizedEmail })
+    .select("_id userRole schoolAdminId schoolId")
+    .lean();
+  if (!existing) return null;
+  if (
+    existing.schoolAdminId &&
+    String(existing.schoolAdminId) !== String(currentSchoolAdminId)
+  ) {
+    return {
+      status: 409,
+      code: "EMAIL_IN_OTHER_ORG",
+      message:
+        "This email is already rostered under another school / organisation. Ask the teacher to sign up with a different email, then add that one.",
+    };
+  }
+  const hasIndividualSub = await Subscription.findOne({
+    userId: existing._id,
+    status: "active",
+  })
+    .populate({ path: "planType", select: "planCategory" })
+    .lean();
+  if (hasIndividualSub && hasIndividualSub.planType?.planCategory === "individual") {
+    return {
+      status: 409,
+      code: "EMAIL_HAS_INDIVIDUAL_SUBSCRIPTION",
+      message:
+        "This email belongs to a teacher with an active individual subscription. They must use a different email to join your group plan.",
+    };
+  }
+  return {
+    status: 409,
+    code: "EMAIL_EXISTS",
+    message: "A user with this email already exists.",
+  };
+}
+
 // Middleware: reject anyone who isn't an approved schoolAdmin. Also loads the
 // remaining seat count onto req.schoolContext so handlers don't re-query.
 export const requireSchoolAdmin = async (req, res, next) => {
@@ -109,11 +157,12 @@ export const createSchoolTeacher = async (req, res) => {
     }
 
     const normalizedEmail = String(email).trim().toLowerCase();
-    const existing = await User.findOne({ email: normalizedEmail }).lean();
-    if (existing) {
-      return res.status(409).json({
+    const conflict = await classifyEmailConflict(normalizedEmail, schoolAdminId);
+    if (conflict) {
+      return res.status(conflict.status).json({
         success: false,
-        message: "A user with this email already exists.",
+        error: conflict.code,
+        message: conflict.message,
       });
     }
 
@@ -153,6 +202,11 @@ export const createSchoolTeacher = async (req, res) => {
       schoolId,
       schoolAdminId,
       referedBy: schoolAdminId,
+      // Task 9: teachers added under an SA's roster inherit the group flag
+      // so per-teacher usage metering can route them to the SA's plan
+      // limits. Never isGroupAdmin — that stays SA-only.
+      isGroup: true,
+      isGroupAdmin: false,
     });
 
     sendTeacherWelcomeEmail({
@@ -246,11 +300,19 @@ export const bulkCreateSchoolTeachers = async (req, res) => {
         });
         continue;
       }
-      const existing = await User.findOne({ email: normalizedEmail })
-        .select("_id")
-        .lean();
-      if (existing) {
-        results.skipped.push({ email: normalizedEmail, reason: "Email exists" });
+      // Task 9: use the same classifier the single-create path uses so
+      // the bulk-upload summary shows the same actionable reasons.
+      const conflict = await classifyEmailConflict(normalizedEmail, schoolAdminId);
+      if (conflict) {
+        results.skipped.push({
+          email: normalizedEmail,
+          reason:
+            conflict.code === "EMAIL_IN_OTHER_ORG"
+              ? "Already in another organisation"
+              : conflict.code === "EMAIL_HAS_INDIVIDUAL_SUBSCRIPTION"
+              ? "Has an individual subscription"
+              : "Email exists",
+        });
         continue;
       }
       const plainPassword = generateStrongPassword(10);
@@ -270,6 +332,9 @@ export const bulkCreateSchoolTeachers = async (req, res) => {
         schoolId,
         schoolAdminId,
         referedBy: schoolAdminId,
+        // Task 9: same group-teacher flag as the one-by-one path.
+        isGroup: true,
+        isGroupAdmin: false,
       });
       emailsToSend.push({
         email: normalizedEmail,

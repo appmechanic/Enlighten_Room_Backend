@@ -16,6 +16,7 @@ import mongoose from "mongoose";
 import User from "../models/user.js";
 import Plan from "../models/PlanModel.js";
 import Subscription from "../models/SubscriptionModel.js";
+import { applyPlanToUser } from "../utils/groupPlanFlags.js";
 
 const TARGET_EMAIL = "plipop@yopmail.com";
 
@@ -100,6 +101,17 @@ async function main() {
   console.log(`  frequency   : ${sub.frequency}`);
   console.log(`  maxTeachers : ${chosen.limits?.maxTeachers ?? "unlimited (null)"}`);
   console.log(`  maxStudents : ${chosen.limits?.maxStudents ?? "unlimited (null)"}`);
+
+  // Task 9: same code path the Stripe webhook takes for real subscriptions —
+  // flips isGroup + isGroupAdmin on the SA user so group-teacher metering and
+  // UI guards see consistent state whether we got here via seed or Stripe.
+  const flipped = await applyPlanToUser(user._id, chosen);
+  if (flipped) {
+    console.log(
+      `  isGroup / isGroupAdmin flipped on user ${flipped._id} (${flipped.email}).`,
+    );
+  }
+
   console.log("\nLog back in as plipop@yopmail.com — the Teachers page should now show");
   console.log(`a seat cap of ${chosen.limits?.maxTeachers ?? "∞"} and the Add Teacher button enabled.`);
 

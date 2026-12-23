@@ -101,15 +101,18 @@ function writeWorkbook(wb, filename) {
 
 // ---------- 2. teachers-schooladmin.xlsx (School Admin) ----------
 {
-  // No `organization` column for school admins: all teachers created via
-  // this flow are auto-tagged with the school admin's own schoolId server-side.
-  const headers = ["firstName", "lastName", "email", "phone", "gender"];
+  // Task 9 (Francis, 2026-12): the `school` column is back. Group admins
+  // can roster teachers from different schools / learning centres under
+  // one group plan, so every row carries its own org label. Parser accepts
+  // `school`, `organization`, or `organisation` as the header name.
+  const headers = ["firstName", "lastName", "email", "phone", "gender", "school"];
   const exampleRow = [
     "Jane",
     "Doe",
     "jane.doe@example.com",
     "+1 555 123 4567",
     "female",
+    "Lincoln High School",
   ];
   const instructionRows = [
     ["firstName", "REQUIRED. Teacher's first name."],
@@ -118,8 +121,12 @@ function writeWorkbook(wb, filename) {
     ["phone", "Optional."],
     ["gender", "Optional (male / female / other)."],
     [
+      "school",
+      "Optional. School / learning centre / organisation this teacher belongs to. Shown on the Teachers page.",
+    ],
+    [
       "Notes",
-      "Teachers added here are automatically attached to YOUR school. Headers are case-insensitive. Rows beyond your seat limit are skipped with a 'Seat limit reached' note.",
+      "Teachers added here are grouped under your plan. Headers are case-insensitive. Rows beyond your seat limit are skipped with a 'Seat limit reached' note. Duplicate emails (yours or another organisation's) are rejected — the teacher must use a different email.",
     ],
   ];
   writeWorkbook(
