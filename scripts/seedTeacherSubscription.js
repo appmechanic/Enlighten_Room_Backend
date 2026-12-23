@@ -14,6 +14,7 @@ import mongoose from "mongoose";
 import User from "../models/user.js";
 import Plan from "../models/PlanModel.js";
 import Subscription from "../models/SubscriptionModel.js";
+import Transaction from "../models/transactionModel.js";
 
 const TARGET_EMAIL = process.env.TARGET_EMAIL || "anita2.appm@gmail.com";
 const PLAN_TYPE_HINT = (process.env.PLAN_TYPE || "").trim().toLowerCase();
@@ -91,6 +92,57 @@ async function main() {
   console.log(`  userId      : ${sub.userId}  (${user.email})`);
   console.log(`  planType    : ${sub.planType}  (${chosen.name})`);
   console.log(`  status      : ${sub.status}`);
+
+  // Several frontend gates (Topbar subscription banner, Create Assignment
+  // modal in ClassroomDetails.jsx + CreateClassroom.jsx) derive "is this
+  // user subscribed?" from GET /billing/teacher/:id payment transactions
+  // rather than the Subscription doc. Without a Transaction row that has a
+  // future periodEnd, the gate still fires even though the Subscription is
+  // active. Seed a Stripe-shaped transaction mirroring a monthly renewal
+  // that started yesterday and expires in 30 days so the gate sees an
+  // "active" period.
+  const now = new Date();
+  const periodStart = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const periodEnd = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+  const existingTxn = await Transaction.findOne({
+    teacherId: user._id,
+    "stripe.eventId": `seed_${user._id}_renew`,
+  });
+  if (existingTxn) {
+    existingTxn.stripe.periodStart = periodStart;
+    existingTxn.stripe.periodEnd = periodEnd;
+    existingTxn.stripe.planName = chosen.name;
+    existingTxn.stripe.priceId = String(chosen._id);
+    await existingTxn.save();
+    console.log(`\nTransaction refreshed: periodEnd=${periodEnd.toISOString()}`);
+  } else {
+    const txn = await Transaction.create({
+      teacherId: user._id,
+      customerUserId: user._id,
+      planType: "subscription",
+      provider: "stripe",
+      planId: chosen._id,
+      amount: Math.round((chosen.priceMonthly || 0) * 100),
+      currency: "usd",
+      status: "paid",
+      subscriptionStatus: "active",
+      stripe: {
+        customerEmail: user.email,
+        invoiceId: `seed_inv_${user._id}`,
+        eventId: `seed_${user._id}_renew`,
+        planName: chosen.name,
+        priceId: String(chosen._id),
+        interval: "month",
+        intervalCount: 1,
+        periodStart,
+        periodEnd,
+      },
+    });
+    console.log(
+      `\nTransaction created: _id=${txn._id}  periodEnd=${periodEnd.toISOString()}`,
+    );
+  }
+
   console.log(
     `\nNow log back in as ${TARGET_EMAIL} — Create Test / Create Assignment should be unlocked.`,
   );
