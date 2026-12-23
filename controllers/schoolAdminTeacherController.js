@@ -183,10 +183,16 @@ export const createSchoolTeacher = async (req, res) => {
     }
 
     const plainPassword = generateStrongPassword(10);
-    const passwordHash = await bcrypt.hash(plainPassword, 10);
     const fn = String(firstName).trim();
     const ln = lastName ? String(lastName).trim() : "";
 
+    // Pass the plain password — User's `pre("save")` hook bcrypts it.
+    // We used to also bcrypt.hash() it here, which meant the stored
+    // value was bcrypt(bcrypt(plainPassword)) and the welcome-email
+    // credentials silently failed at login. The bulk-upload path uses
+    // User.insertMany() which bypasses the hook, so it (correctly)
+    // pre-hashes — don't align the two until the bulk path stops
+    // using insertMany().
     const teacher = await User.create({
       firstName: fn,
       lastName: ln,
@@ -198,7 +204,7 @@ export const createSchoolTeacher = async (req, res) => {
       userName: `${fn}.${ln}`.toLowerCase(),
       is_active: true,
       is_verified: true,
-      password: passwordHash,
+      password: plainPassword,
       schoolId,
       schoolAdminId,
       referedBy: schoolAdminId,
