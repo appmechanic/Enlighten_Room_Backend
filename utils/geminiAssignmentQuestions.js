@@ -63,6 +63,18 @@ async function loadTeacherAssignmentPrompt(teacherId) {
 // Structured-output schema: a flat array of questions. type is constrained to
 // the 4 classwork formats; the model fills in the right ancillary fields
 // (options/blanks/correctAnswer/hints) based on which format it picked.
+//
+// The per-field `description` strings are the primary enforcement surface
+// for the LaTeX-wrapping rules. Gemini treats responseSchema field docs as
+// stronger constraints than the system prompt, so the "wrap every piece of
+// math in \( \)" rule lives here as well as in the admin-editable prompt.
+const MATH_RULE_IN_STRING = [
+  "Every piece of mathematics MUST be wrapped in \\( \\) inline delimiters (or \\[ \\] display).",
+  "This includes single symbols and variables (x, y, n, \\pi, \\theta), exponents (\\(x^2\\) NOT x^2), subscripts, equalities (\\(x = 5\\) NOT x = 5), roots (\\(\\sqrt{9}\\) NOT √9 and NOT \\sqrt{9}), fractions, and comparison operators (≤, ≥, ±, ×, ÷).",
+  "Every \\left( \\left[ \\left\\{ MUST have a matching \\right) \\right] \\right\\} inside the SAME math segment. If no auto-sizing is needed, write plain ( ) instead of \\left( \\right).",
+  "Never leave bare math characters (^, _, =, √, ≤, ≥, ±, ×, ÷, bare \\frac/\\sqrt/\\sum etc.) in prose outside \\( \\).",
+].join(" ");
+
 const QUESTION_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
   properties: {
@@ -75,20 +87,39 @@ const QUESTION_RESPONSE_SCHEMA = {
             type: Type.STRING,
             enum: ["mcq", "fill-blanks", "handwriting", "textbox"],
           },
-          questionText: { type: Type.STRING },
-          options: { type: Type.ARRAY, items: { type: Type.STRING } },
-          blanks: { type: Type.ARRAY, items: { type: Type.STRING } },
-          correctAnswer: { type: Type.ARRAY, items: { type: Type.STRING } },
-          hints: { type: Type.ARRAY, items: { type: Type.STRING } },
+          questionText: {
+            type: Type.STRING,
+            description: `The question statement in the student's language. ${MATH_RULE_IN_STRING}`,
+          },
+          options: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: `MCQ answer choices. Each option is a short string. ${MATH_RULE_IN_STRING}`,
+          },
+          blanks: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: `For fill-blanks: label for each blank, in order. ${MATH_RULE_IN_STRING}`,
+          },
+          correctAnswer: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: `Reference correct answer(s). ${MATH_RULE_IN_STRING}`,
+          },
+          hints: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: `Progressive hints. ${MATH_RULE_IN_STRING}`,
+          },
           imagePromptHint: { type: Type.STRING },
           difficulty: {
             type: Type.STRING,
             enum: ["easy", "medium", "hard"],
           },
-          // Step-by-step worked solution, in the student's language, with math
-          // in LaTeX. Persisted on the Question doc so the teacher can review
-          // and edit it before the assignment start date.
-          solution: { type: Type.STRING },
+          solution: {
+            type: Type.STRING,
+            description: `Step-by-step worked solution in the student's language. Persisted on the Question doc so the teacher can review and edit it before the assignment start date. ${MATH_RULE_IN_STRING}`,
+          },
         },
         required: ["format", "questionText", "correctAnswer", "solution"],
       },

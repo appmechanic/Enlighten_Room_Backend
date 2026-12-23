@@ -140,6 +140,57 @@ function stringifyAnswer(value) {
   return String(value);
 }
 
+// Task 9 (Francis, 2026-12): strict check for math characters that Gemini
+// left unwrapped. Strips every math segment first, then scans the remaining
+// prose for patterns that unambiguously indicate bare math — Francis's
+// examples (^, =, √) plus related math unicode and bare LaTeX commands.
+function stripMathSegments(s) {
+  return s.replace(
+    /\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\$[\s\S]*?\$/g,
+    "",
+  );
+}
+
+function hasBareMathOutsideDelimiters(s) {
+  if (typeof s !== "string" || !s.trim()) return false;
+  const stripped = stripMathSegments(s);
+  // Unambiguous math unicode left in prose.
+  if (/[√≤≥±×÷π∞∑∫∂∇]/.test(stripped)) return true;
+  // Bare LaTeX command outside a math segment. `\text{...}` is legit outside
+  // math on its own (appears in blank placeholders), so skip it.
+  if (
+    /\\(frac|sqrt|sum|int|prod|lim|alpha|beta|theta|pi|sigma|omega|infty|cdot|times|div|geq|leq|neq|approx|left|right|hat|vec|overline|underline)\b/.test(
+      stripped,
+    )
+  )
+    return true;
+  // Bare exponent ("x^2", "2^{10}", "e^-x") and bare subscript ("x_{1}").
+  if (/[A-Za-z0-9]\^\{?[A-Za-z0-9\-+]/.test(stripped)) return true;
+  if (/[A-Za-z0-9]_\{?[A-Za-z0-9]/.test(stripped)) return true;
+  // Bare equality with an identifier on one side.
+  if (/\b[A-Za-z][A-Za-z0-9]{0,2}\s*=\s*[A-Za-z0-9]/.test(stripped)) return true;
+  return false;
+}
+
+function findQuestionsWithBareMath(questions) {
+  const violations = [];
+  for (let i = 0; i < questions.length; i += 1) {
+    const q = questions[i] || {};
+    const fields = [
+      q.questionText,
+      q.solution,
+      ...(Array.isArray(q.options) ? q.options : []),
+      ...(Array.isArray(q.blanks) ? q.blanks : []),
+      ...(Array.isArray(q.correctAnswer) ? q.correctAnswer : []),
+      ...(Array.isArray(q.hints) ? q.hints : []),
+    ];
+    if (fields.some(hasBareMathOutsideDelimiters)) {
+      violations.push(i);
+    }
+  }
+  return violations;
+}
+
 // Public entry point. Returns { questions, generation } with the same shape
 // generateAssignmentQuestions returns, so the controller can persist a
 // snapshot the same way.
@@ -193,60 +244,87 @@ export async function generateTestQuestions({
     buildEvidenceSnapshot(evidenceBundle || {}),
   ].join("\n");
 
-  const result = await withGeminiRetry(
-    () =>
-      ai.models.generateContent({
-        model: MODEL,
-        contents: [{ role: "user", parts: [{ text: userMessage }] }],
-        config: {
-          systemInstruction,
-          responseMimeType: "application/json",
-          responseSchema: QUESTION_RESPONSE_SCHEMA,
-          // Hard ceiling. A well-formed response for the largest realistic test
-          // fits in ~12k tokens; capping at 16k means a runaway generation
-          // (see the fill-blanks placeholder guard in systemInstruction above)
-          // fails fast on the API side instead of after burning 60k+ tokens.
-          maxOutputTokens: 16384,
-        },
-      }),
-    {
-      maxAttempts: retryCfg.max,
-      baseDelayMs: retryCfg.baseMs,
-      maxDelayMs: retryCfg.capMs,
-      tag: "TestQuestions",
-    },
-  );
+  // Inner helper so we can re-run the same generation with a tightened
+  // system instruction when the first attempt leaves bare math in prose.
+  async function runOnce(sysInstruction, attemptTag) {
+    const res = await withGeminiRetry(
+      () =>
+        ai.models.generateContent({
+          model: MODEL,
+          contents: [{ role: "user", parts: [{ text: userMessage }] }],
+          config: {
+            systemInstruction: sysInstruction,
+            responseMimeType: "application/json",
+            responseSchema: QUESTION_RESPONSE_SCHEMA,
+            // Hard ceiling. A well-formed response for the largest realistic test
+            // fits in ~12k tokens; capping at 16k means a runaway generation
+            // (see the fill-blanks placeholder guard in systemInstruction above)
+            // fails fast on the API side instead of after burning 60k+ tokens.
+            maxOutputTokens: 16384,
+          },
+        }),
+      {
+        maxAttempts: retryCfg.max,
+        baseDelayMs: retryCfg.baseMs,
+        maxDelayMs: retryCfg.capMs,
+        tag: attemptTag,
+      },
+    );
+    logAiUsage(null, res?.usageMetadata, attemptTag);
+    await recordAiTokenUsage(res?.usageMetadata, {
+      sessionId: null,
+      tag: attemptTag,
+    });
+    const rawText = (res?.text || "").trim();
+    await recordAiCallLog({
+      tag: attemptTag,
+      model: MODEL,
+      teacherId,
+      questionText: `Generate test: course=${course || ""} topic=${topic || ""} totalRequested=${totalRequested}`,
+      studentAnswer: userMessage,
+      aiResponseSummary: rawText,
+      userPromptText: userMessage,
+      standardPromptSnippet: standardPrompt,
+      teacherPromptSnippet: teacherPrompt,
+      usageMetadata: res?.usageMetadata,
+    });
+    const parsedBody = parseFirstJsonObject(rawText, { tag: attemptTag });
+    if (!parsedBody) throw new Error("AI returned an invalid response.");
+    const items = Array.isArray(parsedBody?.questions) ? parsedBody.questions : [];
+    return items.map((q) => normalizeQuestion(q, { maxAiHints: 3 })).filter(Boolean);
+  }
 
-  logAiUsage(null, result?.usageMetadata, "TestQuestions");
-  await recordAiTokenUsage(result?.usageMetadata, {
-    sessionId: null,
-    tag: "TestQuestions",
-  });
+  let cleaned = await runOnce(systemInstruction, "TestQuestions");
 
-  const raw = (result?.text || "").trim();
-
-  await recordAiCallLog({
-    tag: "TestQuestions",
-    model: MODEL,
-    teacherId,
-    questionText: `Generate test: course=${course || ""} topic=${topic || ""} totalRequested=${totalRequested}`,
-    studentAnswer: userMessage,
-    aiResponseSummary: raw,
-    userPromptText: userMessage,
-    standardPromptSnippet: standardPrompt,
-    teacherPromptSnippet: teacherPrompt,
-    usageMetadata: result?.usageMetadata,
-  });
-
-  const parsed = parseFirstJsonObject(raw, { tag: "TestQuestions" });
-  if (!parsed) throw new Error("AI returned an invalid response.");
-
-  const list = Array.isArray(parsed?.questions) ? parsed.questions : [];
-  // Tests use hints for teacher/report review only; keep the same cap the
-  // assignment path uses so schema shape stays consistent.
-  const cleaned = list
-    .map((q) => normalizeQuestion(q, { maxAiHints: 3 }))
-    .filter(Boolean);
+  // Task 9 (Francis, 2026-12): validate each question's prose for bare math
+  // characters left outside LaTeX delimiters. Francis's examples: `^`, `=`,
+  // `√` in prose instead of inside `\(...\)`. If any question violates,
+  // retry the whole batch ONCE with a tightened system instruction that
+  // names the failure mode and shows concrete corrections. Per-question
+  // retry would require forking the per-format counts; batch retry keeps
+  // the generator simple and still honours the spec intent.
+  const violations = findQuestionsWithBareMath(cleaned);
+  if (violations.length > 0) {
+    console.warn(
+      `[TestQuestions] ${violations.length}/${cleaned.length} question(s) had bare math outside LaTeX delimiters — retrying once with tightened prompt.`,
+    );
+    const tightenedSystem = [
+      systemInstruction,
+      "CRITICAL: the previous attempt left bare math characters outside LaTeX delimiters in question text, options, blanks, correctAnswer, hints, or solution. REWRITE every question so that EVERY mathematical character — single variables (x, y, n), exponents (x^2 becomes \\(x^2\\)), subscripts, equalities (x = 5 becomes \\(x = 5\\)), square roots (√9 becomes \\(\\sqrt{9}\\)), fractions, comparison operators, and Greek letters — is inside \\( \\) inline delimiters (or \\[ \\] for display). No bare math characters in prose. Example correction: 'if x = 5, what is x^2?' must be written 'if \\(x = 5\\), what is \\(x^2\\)?'.",
+    ].join("\n\n");
+    const retryCleaned = await runOnce(tightenedSystem, "TestQuestions:retry");
+    const retryViolations = findQuestionsWithBareMath(retryCleaned);
+    if (retryViolations.length < violations.length) {
+      console.log(
+        `[TestQuestions] retry improved: ${retryViolations.length}/${retryCleaned.length} remaining violations — using retry result.`,
+      );
+      cleaned = retryCleaned;
+    } else {
+      console.warn(
+        `[TestQuestions] retry did not improve (${retryViolations.length}/${retryCleaned.length} violations) — keeping original. Frontend fallback will handle rendering.`,
+      );
+    }
+  }
 
   return {
     questions: cleaned,
