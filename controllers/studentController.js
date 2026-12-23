@@ -11,6 +11,7 @@ import Student from "../models/studentModel.js";
 import Teacher from "../models/teacherModel.js";
 import User from "../models/user.js";
 import { addSendEmail } from "../utils/addSendEmail.js";
+import { sendStudentWelcomeEmail } from "../utils/emailService.js";
 import { expandSessionOccurrences } from "../utils/expandSessionRecurrence.js";
 import { sendAssignmentReportEmails } from "../utils/emailAssignmentReport.js";
 import { getGradeFromPercentage } from "../utils/gradeHelper.js";
@@ -187,19 +188,6 @@ export const createStudent = async (req, res) => {
     //   ...rest,
     // });
 
-    // ✅ Send Email
-    const html = `
-      <h3>Welcome to Enlighten Room!</h3>
-      <p>Your account has been created by your teacher.</p>
-      <p><strong>Email:</strong> ${email}</p>
-      <p><strong>Password:</strong> ${password}</p>
-      <p><strong>Username:</strong> ${userName}</p>
-      <p>You can now log in and start using the platform.</p>
-      <p>If you are not in this class, please email
-        <a href="mailto:support@enlightenroom.com">support@enlightenroom.com</a>
-        and we'll remove your name from the classroom.</p>
-    `;
-
     try {
       await user.save();
       const populatedUser = await User.findOne({ _id: user._id })
@@ -208,9 +196,17 @@ export const createStudent = async (req, res) => {
         .populate("referedBy", "firstName lastName email");
       res.status(201).json({ populatedUser });
 
-      // Fire-and-forget welcome email; failures logged but don't block the response
-      addSendEmail(email, "Your Enlighten Room Account", html).catch((err) =>
-        console.error("Error sending welcome email:", err)
+      // Fire-and-forget welcome email via the shared helper (Dolly polish,
+      // 2026-12): includes the enlightenroom.com/login link and monospace
+      // password so recipients can distinguish l/I and 0/O. Matches the
+      // teacher welcome email shape so both audiences get the same UX.
+      sendStudentWelcomeEmail({
+        email,
+        firstName,
+        userName,
+        password,
+      }).catch((err) =>
+        console.error("Error sending student welcome email:", err),
       );
     } catch (error) {
       console.error("createStudent save error:", error);

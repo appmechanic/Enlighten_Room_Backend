@@ -4,7 +4,10 @@ import Classroom from "../models/classroomModel.js";
 import Session from "../models/SessionModel.js";
 import Assignment from "../models/AssignmentModel.js";
 import subscriberModel from "../models/subscriberModel.js";
-import { sendTeacherWelcomeEmail } from "../utils/emailService.js";
+import {
+  sendTeacherWelcomeEmail,
+  sendStudentWelcomeEmail,
+} from "../utils/emailService.js";
 import { parseTeachersFromExcel } from "../utils/parseTeachersFromExcel.js";
 import { parseStudentsFromExcel } from "../utils/parseStudentsFromExcel.js";
 import { addSendEmail } from "../utils/addSendEmail.js";
@@ -444,24 +447,23 @@ export async function bulkCreateStudents(req, res) {
     }
 
     // Fire-and-forget welcome emails, staggered so we don't burst the SMTP
-    // provider. Matches the teacher path's 5-second cadence.
+    // provider. Matches the teacher path's 5-second cadence. Uses the
+    // shared sendStudentWelcomeEmail helper so the login URL + monospace
+    // password + from-address resolution stay aligned with the teacher
+    // welcome email (Dolly polish, 2026-12).
     emailsToSend.forEach((info, index) => {
       setTimeout(() => {
-        const html = `
-          <h3>Welcome to Enlighten Room!</h3>
-          <p>Your account has been created.</p>
-          <p><strong>Email:</strong> ${info.email}</p>
-          <p><strong>Username:</strong> ${info.userName}</p>
-          <p><strong>Password:</strong> ${info.password}</p>
-          <p>You can now log in and start using the platform.</p>
-        `;
-        addSendEmail(info.email, "Your Enlighten Room Account", html).catch(
-          (err) =>
-            console.error(
-              "Failed to send student welcome email to",
-              info.email,
-              err.message
-            )
+        sendStudentWelcomeEmail({
+          email: info.email,
+          firstName: info.firstName,
+          userName: info.userName,
+          password: info.password,
+        }).catch((err) =>
+          console.error(
+            "Failed to send student welcome email to",
+            info.email,
+            err.message,
+          ),
         );
       }, index * 5000);
     });

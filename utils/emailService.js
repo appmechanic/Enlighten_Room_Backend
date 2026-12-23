@@ -58,4 +58,51 @@ export async function sendTeacherWelcomeEmail({ email, name, password }) {
   return info; // optional, but useful if you want to log messageId etc.
 }
 
+/**
+ * Send welcome email to a student with their login credentials. Shape
+ * mirrors sendTeacherWelcomeEmail — same APP_BASE_URL env var, same
+ * monospace password span (so "l vs I" / "0 vs O" is visible to the
+ * recipient), same from-address resolution. Replaces the inline HTML
+ * blocks previously written in bulkCreateStudents + createStudent.
+ */
+export async function sendStudentWelcomeEmail({
+  email,
+  firstName,
+  userName,
+  password,
+}) {
+  if (!email) {
+    throw new Error("Recipient email is required");
+  }
+
+  const fromEmail =
+    process.env.FROM_EMAIL ||
+    process.env.NODEMAILER_EMAIL ||
+    '"EnlightenRoom" <no-reply@enlightenroom.com>';
+
+  const loginBase = (process.env.APP_BASE_URL || "https://enlightenroom.com").replace(/\/+$/, "");
+  const loginUrl = `${loginBase}/login`;
+
+  const mailOptions = {
+    from: fromEmail,
+    to: email,
+    subject: "Your EnlightenRoom Student Account",
+    html: `
+      <p>Hi ${firstName || "Student"},</p>
+      <p>Your student account has been created on <strong>EnlightenRoom</strong>.</p>
+      <p>
+        <strong>Email / Username:</strong> ${email}${userName ? ` (or <code>${userName}</code>)` : ""}<br/>
+        <strong>Password:</strong> <span style="font-family: Menlo, Consolas, 'Courier New', monospace; letter-spacing: 0.5px;">${password}</span>
+      </p>
+      <p>Please login and change your password after first login.</p>
+      <p>Login here: <a href="${loginUrl}" target="_blank">${loginUrl}</a></p>
+      <p>Best regards,<br/>EnlightenRoom Team</p>
+    `,
+  };
+
+  const info = await transporter.sendMail(mailOptions);
+  console.log("Sending student welcome email to:", info.envelope.to[0]);
+  return info;
+}
+
 export default transporter;
