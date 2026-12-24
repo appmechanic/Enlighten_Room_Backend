@@ -4,10 +4,10 @@ import Plan from "../models/PlanModel.js";
 import PaymentLog from "../models/PaymentLogModel.js";
 import Transaction from "../models/transactionModel.js";
 import Subscription from "../models/SubscriptionModel.js";
-import Coupon from "../models/couponModel.js";
 import CurrencyRate from "../models/CurrencyRate.js";
 import { cancelPreviousSubscription } from "../utils/cancelPreviousSubscription.js";
 import { sendSubscriptionConfirmationEmail } from "../utils/subscriptionEmails.js";
+import { validatePromotionCode } from "../utils/promotionValidator.js";
 
 // ============================================
 // HELPER FUNCTIONS FOR CURRENCY & PRICING
@@ -48,32 +48,6 @@ function normalizePercent(value) {
  */
 function clampPct(percent) {
   return Math.max(0, Math.min(percent, 100));
-}
-
-/**
- * Get active app discount by code
- * @param {String} discountCode - Coupon code
- * @returns {Promise<Object|null>} { code, percent } or null
- */
-async function getActiveAppDiscount(discountCode) {
-  if (!discountCode) return null;
-  try {
-    const coupon = await Coupon.findOne({
-      code: String(discountCode).toUpperCase().trim(),
-      isActive: true,
-      expiresAt: { $gt: new Date() },
-    }).lean();
-
-    if (coupon && coupon.discountPercent > 0 && coupon.discountPercent <= 100) {
-      return {
-        code: coupon.code,
-        percent: coupon.discountPercent,
-      };
-    }
-  } catch (err) {
-    console.error("Error fetching app discount:", err);
-  }
-  return null;
 }
 
 /**
@@ -144,29 +118,22 @@ export const createPaymentIntent = async (req, res) => {
       });
     }
 
-    // Validate coupon if provided
-    let coupon = null;
-    let discountAmount = 0;
-    let discounts = null;
-
+    // Task 11 (Francis, 2026-12): validate the promo code server-side at
+    // charge time, even though the frontend already pre-validated via
+    // /api/promotions/validate. The gap between "applied badge" and
+    // "charge submitted" is seconds, but a promo can be paused or hit
+    // its end date in that window, and an attacker could POST a crafted
+    // couponCode directly. Validator returns a status + percent we can
+    // compose into the pricing math below.
+    let promoVerdict = null;
     if (couponCode) {
-      coupon = await Coupon.findOne({
-        code: String(couponCode).toUpperCase().trim(),
-      });
-
-      const now = new Date();
-
-      // Check if coupon is valid
-      const isInvalid =
-        !coupon ||
-        !coupon?.isActive ||
-        coupon?.expiresAt < now ||
-        (coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses);
-
-      if (isInvalid) {
-        return res
-          .status(400)
-          .json({ success: false, error: "Invalid or expired coupon" });
+      promoVerdict = await validatePromotionCode(couponCode);
+      if (!promoVerdict.ok) {
+        return res.status(400).json({
+          success: false,
+          error: promoVerdict.message,
+          status: promoVerdict.status,
+        });
       }
     }
 
@@ -199,9 +166,14 @@ export const createPaymentIntent = async (req, res) => {
     }
 
     // 3) Percentages (plan % + promo %), both normalized to 0..100
+    // promoVerdict is the server-side truth from validatePromotionCode above
+    // — if it was invalid we already 400'd. appDiscount keeps the shape the
+    // rest of the function expects so downstream edits are minimal.
     const planDiscountPercent = normalizePercent(plan?.discountPrice); // e.g., 20 (or 0.2)
-    const appDiscount = await getActiveAppDiscount(couponCode); // { code, percent } | null
-    const promoPercent = normalizePercent(appDiscount?.percent || 0); // e.g., 30
+    const appDiscount = promoVerdict?.ok
+      ? { code: promoVerdict.code, percent: promoVerdict.discountPercent }
+      : null;
+    const promoPercent = normalizePercent(appDiscount?.percent || 0);
 
     // 4) Merge → combined percentage (cap at 100)
     const combinedPercent = clampPct(planDiscountPercent + promoPercent); // e.g., 50
@@ -270,13 +242,10 @@ export const createPaymentIntent = async (req, res) => {
       // Mark user as paid
       await User.findByIdAndUpdate(userId, { isPaid: true });
 
-      // Increment coupon usage
-      if (appDiscount.code) {
-        await Coupon.updateOne(
-          { code: appDiscount.code },
-          { $inc: { usedCount: 1 } }
-        );
-      }
+      // Promotion-model usage counting was never surfaced in the admin UI
+      // and nothing currently reads it — skip the increment. If Francis
+      // asks for per-code usage stats later, add a usedCount field to
+      // Promotion and reinstate the $inc here + in the paid-charge path.
 
       // Log transaction
       await Transaction.create({
@@ -1051,13 +1020,9 @@ async function handleInvoicePaymentSucceededEnhanced(
       { upsert: true }
     );
 
-    // Increment coupon usage if used
-    if (metadata.couponCode) {
-      await Coupon.updateOne(
-        { code: metadata.couponCode.toUpperCase().trim() },
-        { $inc: { usedCount: 1 } }
-      );
-    }
+    // Promotion usage counter removed with the Coupon-model cleanup — see
+    // note in createPaymentIntent's free-coupon branch. Reinstate when the
+    // admin UI surfaces per-code usage stats.
 
     // Build comprehensive summary
     summary.paid = true;

@@ -64,7 +64,7 @@ import * as paypal from '@paypal/checkout-server-sdk';// Initialize PayPal REST 
 import User from '../models/user.js';
 import Plan from '../models/PlanModel.js';
 import Subscription from '../models/SubscriptionModel.js';
-import Coupon from '../models/couponModel.js';
+import { validatePromotionCode } from '../utils/promotionValidator.js';
 import Transaction from '../models/transactionModel.js';
 import { cancelPreviousSubscription } from '../utils/cancelPreviousSubscription.js';
 import { sendSubscriptionConfirmationEmail } from '../utils/subscriptionEmails.js';
@@ -228,18 +228,22 @@ export const createPayPalOrder = async (req, res) => {
       return res.status(400).json({ success: false, error: 'Invalid plan price' });
     }
 
-    // Coupon
+    // Task 11: shared validator — same status checks (paused / expired /
+    // not_yet_active) as the Stripe path + the /promotions/validate
+    // endpoint. Reject with a clear message instead of silently falling
+    // back to 0% discount; the frontend should already have pre-checked
+    // but a code can flip paused/expired in the gap between Apply and Pay.
     let discountPercent = 0;
     if (couponCode) {
-      const coupon = await Coupon.findOne({
-        code: String(couponCode).toUpperCase().trim(),
-        isActive: true,
-        expiresAt: { $gt: new Date() },
-      }).lean();
-
-      if (coupon && coupon.discountPercent > 0 && coupon.discountPercent <= 100) {
-        discountPercent = coupon.discountPercent;
+      const verdict = await validatePromotionCode(couponCode);
+      if (!verdict.ok) {
+        return res.status(400).json({
+          success: false,
+          error: verdict.message,
+          status: verdict.status,
+        });
       }
+      discountPercent = verdict.discountPercent;
     }
 
     // Final price
