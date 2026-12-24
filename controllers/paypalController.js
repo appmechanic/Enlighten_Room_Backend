@@ -65,6 +65,7 @@ import User from '../models/user.js';
 import Plan from '../models/PlanModel.js';
 import Subscription from '../models/SubscriptionModel.js';
 import { validatePromotionCode } from '../utils/promotionValidator.js';
+import Promotion from '../models/PromotionModel.js';
 import Transaction from '../models/transactionModel.js';
 import { cancelPreviousSubscription } from '../utils/cancelPreviousSubscription.js';
 import { sendSubscriptionConfirmationEmail } from '../utils/subscriptionEmails.js';
@@ -418,6 +419,19 @@ export const capturePayPalOrder = async (req, res) => {
           },
           { upsert: true, new: true }
         );
+
+        // Task 11 follow-up: bump Promotion.usedCount on a successful
+        // PayPal capture that carried a coupon. Mirrors the Stripe
+        // webhook increment so paypal + card redemptions both land in
+        // the same counter the admin UI reads.
+        if (couponCode) {
+          await Promotion.updateOne(
+            { code: String(couponCode).toUpperCase().trim() },
+            { $inc: { usedCount: 1 } },
+          ).catch((err) =>
+            console.warn('[Promotion] usedCount inc failed (paypal capture):', err?.message),
+          );
+        }
 
         const plan = await Plan.findById(planId);
 

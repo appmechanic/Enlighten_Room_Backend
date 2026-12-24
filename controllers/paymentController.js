@@ -8,6 +8,7 @@ import CurrencyRate from "../models/CurrencyRate.js";
 import { cancelPreviousSubscription } from "../utils/cancelPreviousSubscription.js";
 import { sendSubscriptionConfirmationEmail } from "../utils/subscriptionEmails.js";
 import { validatePromotionCode } from "../utils/promotionValidator.js";
+import Promotion from "../models/PromotionModel.js";
 
 // ============================================
 // HELPER FUNCTIONS FOR CURRENCY & PRICING
@@ -242,10 +243,17 @@ export const createPaymentIntent = async (req, res) => {
       // Mark user as paid
       await User.findByIdAndUpdate(userId, { isPaid: true });
 
-      // Promotion-model usage counting was never surfaced in the admin UI
-      // and nothing currently reads it — skip the increment. If Francis
-      // asks for per-code usage stats later, add a usedCount field to
-      // Promotion and reinstate the $inc here + in the paid-charge path.
+      // Task 11 follow-up: bump Promotion.usedCount for the 100%-free
+      // short-circuit path (no Stripe charge happens here, so the webhook
+      // increment below wouldn't fire).
+      if (appDiscount.code) {
+        await Promotion.updateOne(
+          { code: appDiscount.code },
+          { $inc: { usedCount: 1 } },
+        ).catch((err) =>
+          console.warn("[Promotion] usedCount inc failed (free path):", err?.message),
+        );
+      }
 
       // Log transaction
       await Transaction.create({
@@ -1020,9 +1028,18 @@ async function handleInvoicePaymentSucceededEnhanced(
       { upsert: true }
     );
 
-    // Promotion usage counter removed with the Coupon-model cleanup — see
-    // note in createPaymentIntent's free-coupon branch. Reinstate when the
-    // admin UI surfaces per-code usage stats.
+    // Task 11 follow-up: bump Promotion.usedCount whenever a Stripe-charged
+    // invoice succeeds with a coupon attached. Paired with the free-path
+    // increment in createPaymentIntent so every successful redemption
+    // (free OR paid) lands once.
+    if (metadata.couponCode) {
+      await Promotion.updateOne(
+        { code: String(metadata.couponCode).toUpperCase().trim() },
+        { $inc: { usedCount: 1 } },
+      ).catch((err) =>
+        console.warn("[Promotion] usedCount inc failed (stripe webhook):", err?.message),
+      );
+    }
 
     // Build comprehensive summary
     summary.paid = true;
