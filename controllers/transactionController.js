@@ -7,11 +7,11 @@ import {
   amountFromPlanId,
   ensureRecurringPriceByPlanId,
 } from "../utils/billing.helpers.js";
-import Discount from "../models/PromotionModel.js";
 import User from "../models/user.js";
 import CurrencyRate from "../models/CurrencyRate.js";
 import { computeSubscriptionStatus } from "../utils/subscriptionStatus.js";
 import { cancelPreviousSubscription } from "../utils/cancelPreviousSubscription.js";
+import { validatePromotionCode } from "../utils/promotionValidator.js";
 
 // ---- helpers ----
 
@@ -41,13 +41,15 @@ const discountedCentsFromDollars = (baseDollars, combinedPercent) =>
     )
   );
 
-// Find an active app discount by code
+// Task 11: delegate to the shared validator so this path enforces the
+// same status + startDate + endDate checks as the Stripe payment path
+// and the frontend validate endpoint. Previously only checked
+// status === "active" and skipped the date window entirely.
 async function getActiveAppDiscount(code) {
   if (!code) return null;
-  const doc = await Discount.findOne({ code, status: "active" }).lean();
-  if (!doc || typeof doc.discount !== "number" || doc.discount <= 0)
-    return null;
-  return { code: doc.code, percent: doc.discount, id: String(doc._id) };
+  const verdict = await validatePromotionCode(code);
+  if (!verdict.ok) return null;
+  return { code: verdict.code, percent: verdict.discountPercent };
 }
 
 function planNameFromSub(sub) {
