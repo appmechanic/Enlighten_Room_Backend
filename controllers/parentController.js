@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import Parent from "../models/parentModel.js";
 import Student from "../models/studentModel.js";
 import User from "../models/user.js";
-import { addSendEmail } from "../utils/addSendEmail.js";
+import { sendParentWelcomeEmail } from "../utils/emailService.js";
 import Assignment from "../models/AssignmentModel.js";
 import Classroom from "../models/classroomModel.js";
 import GradedSubmission from "../models/GradedSubmissionModel.js";
@@ -82,26 +82,9 @@ export const createParent = async (req, res) => {
     //   ...rest,
     // });
 
-    // ✅ Send Email
-    const html = `
-      <h3>Welcome to Enlighten Room!</h3>
-      <p>Your account has been created.</p>
-      <p><strong>Email:</strong> ${email}</p>
-      <p><strong>Password:</strong> ${password}</p>
-      <p><strong>Username:</strong> ${userName}</p>
-      <p>You can now log in and start using the platform.</p>
-    `;
-
-    // const emailSent = await addSendEmail(
-    //   email,
-    //   "Your AI Tutoring Account",
-    //   html
-    // );
-    // await user.save();
-
     let populatedUser;
     try {
-      await addSendEmail(email, "Your Enlighten Room Account", html);
+      await sendParentWelcomeEmail({ email, firstName, userName, password });
       // ✅ Populate parentId and teacherId
       await user.save();
       populatedUser = await User.findOne({ _id: user._id }).select(

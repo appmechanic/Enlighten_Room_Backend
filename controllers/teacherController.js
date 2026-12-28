@@ -6,7 +6,7 @@ import Student from "../models/studentModel.js";
 import Teacher from "../models/teacherModel.js";
 import transactionModel from "../models/transactionModel.js";
 import User from "../models/user.js";
-import { addSendEmail } from "../utils/addSendEmail.js";
+import { sendTeacherWelcomeEmail } from "../utils/emailService.js";
 import { expandSessionOccurrences } from "../utils/expandSessionRecurrence.js";
 import { computeSubscriptionStatus } from "../utils/subscriptionStatus.js";
 
@@ -79,22 +79,13 @@ export const createTeacher = async (req, res) => {
     //   ...rest,
     // });
 
-    // ✅ Send Email
-    const html = `
-          <h3>Welcome to Enlighten Room!</h3>
-          <p>Your account has been created.</p>
-          <p><strong>Email:</strong> ${email}</p>
-          <p><strong>Password:</strong> ${password}</p>
-          <p><strong>Username:</strong> ${userName}</p>
-          <p>You can now log in and start using the platform.</p>
-        `;
-    // user.teacherId = teacher._id;
-    // await user.save();
-    // await addSendEmail(email, "Your Enlighten Room Account", html);
-    // await user.save();
     let populatedUser;
     try {
-      await addSendEmail(email, "Your Enlighten Room Account", html);
+      await sendTeacherWelcomeEmail({
+        email,
+        name: `${firstName} ${lastName}`.trim(),
+        password,
+      });
       // ✅ Populate parentId and teacherId
       await user.save();
       populatedUser = await User.findOne({ _id: user._id }).select(
