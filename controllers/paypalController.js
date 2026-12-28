@@ -67,6 +67,7 @@ import Subscription from '../models/SubscriptionModel.js';
 import { validatePromotionCode } from '../utils/promotionValidator.js';
 import Promotion from '../models/PromotionModel.js';
 import Transaction from '../models/transactionModel.js';
+import { PAYPAL_API_BASE } from '../utils/paypalApi.js';
 import { cancelPreviousSubscription } from '../utils/cancelPreviousSubscription.js';
 import { sendSubscriptionConfirmationEmail } from '../utils/subscriptionEmails.js';
 // Helper: Get base price in dollars for a plan
@@ -98,7 +99,7 @@ export async function generateAccessToken() {
   ).toString('base64');
 
   const response = await axios.post(
-    'https://api-m.sandbox.paypal.com/v1/oauth2/token',
+    `${PAYPAL_API_BASE}/v1/oauth2/token`,
     'grant_type=client_credentials',
     {
       headers: {
@@ -114,7 +115,7 @@ async function getOrCreatePayPalProduct(plan) {
   const accessToken = await generateAccessToken(); // you must implement this
 
   const response = await axios.post(
-    'https://api-m.sandbox.paypal.com/v1/catalogs/products',
+    `${PAYPAL_API_BASE}/v1/catalogs/products`,
     {
       name: plan.name,
       description: `${plan.name} subscription plan`,
@@ -151,7 +152,7 @@ export async function getOrCreatePayPalBillingPlan(plan, interval) {
       : plan.priceMonthly;
 
     const response = await axios.post(
-      'https://api-m.sandbox.paypal.com/v1/billing/plans',
+      `${PAYPAL_API_BASE}/v1/billing/plans`,
       {
         product_id: productId,
         name: `${plan.name} - ${interval}`,
@@ -310,7 +311,7 @@ export const createPayPalOrder = async (req, res) => {
     };
 
     const orderResponse = await axios.post(
-      'https://api-m.sandbox.paypal.com/v2/checkout/orders',
+      `${PAYPAL_API_BASE}/v2/checkout/orders`,
       orderPayload,
       {
         headers: {
@@ -355,7 +356,7 @@ export const capturePayPalOrder = async (req, res) => {
     // Capture PayPal order using REST API
     const accessToken = await generateAccessToken();
     const captureResponse = await axios.post(
-      `https://api-m.sandbox.paypal.com/v2/checkout/orders/${orderId}/capture`,
+      `${PAYPAL_API_BASE}/v2/checkout/orders/${orderId}/capture`,
       {},
       {
         headers: {

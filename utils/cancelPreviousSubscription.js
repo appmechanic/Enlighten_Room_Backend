@@ -2,13 +2,14 @@ import axios from "axios";
 import stripe from "../config/stripe.js";
 import Subscription from "../models/SubscriptionModel.js";
 import Transaction from "../models/transactionModel.js";
+import { PAYPAL_API_BASE } from "./paypalApi.js";
 
 async function getPayPalAccessToken() {
   const auth = Buffer.from(
     `${process.env.PAYPAL_CLIENT_ID}:${process.env.PAYPAL_CLIENT_SECRET}`
   ).toString("base64");
   const { data } = await axios.post(
-    "https://api-m.sandbox.paypal.com/v1/oauth2/token",
+    `${PAYPAL_API_BASE}/v1/oauth2/token`,
     "grant_type=client_credentials",
     {
       headers: {
@@ -49,7 +50,7 @@ async function cancelOnProvider(sub) {
     try {
       const token = await getPayPalAccessToken();
       await axios.post(
-        `https://api-m.sandbox.paypal.com/v1/billing/subscriptions/${sub.providerSubscriptionId}/cancel`,
+        `${PAYPAL_API_BASE}/v1/billing/subscriptions/${sub.providerSubscriptionId}/cancel`,
         { reason: "Replaced by a new subscription" },
         {
           headers: {
