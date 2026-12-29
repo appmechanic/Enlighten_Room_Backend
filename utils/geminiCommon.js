@@ -94,9 +94,26 @@ export async function withGeminiRetry(
 // keeps a single misbehaving generation from taking down the whole request.
 function sanitizeAiJson(text) {
   if (!text) return text;
+  // Dolly, 2026-12: Gemini occasionally emits unescaped LaTeX commands
+  // like `\begin{cases}`, `\end{cases}`, `\text{...}`, `\alpha`, `\right.`,
+  // `\frac{...}` inside JSON string values. Two failure modes result:
+  //   1. If the letter after `\` is a JSON control escape (b, f, n, r, t),
+  //      JSON.parse silently eats the backslash and treats the next char
+  //      as the control byte — `\begin` becomes <backspace>`egin`, which
+  //      renders as `□egin` in the browser.
+  //   2. If the letter is anything else (e, a, c, g, m, …) JSON.parse
+  //      throws "Bad escaped character" and the whole response becomes
+  //      null, so the student sees an empty Advanced Challenge.
+  // Both are fixed by doubling the backslash before any `\X` that isn't a
+  // real JSON escape (`\"`, `\\`, `\/`, or `\uXXXX`). Negative lookbehind
+  // keeps already-escaped `\\X` untouched so the pass is idempotent on
+  // correctly-formed input. `\uXXXX` is preserved only when followed by
+  // exactly 4 hex digits — `\upsilon` / `\uparrow` get the repair, real
+  // unicode escapes pass through.
   return text
     .replace(/(?:\\_){10,}/g, "___")
-    .replace(/_{20,}/g, "___");
+    .replace(/_{20,}/g, "___")
+    .replace(/(?<!\\)\\(?!["\\/]|u[0-9a-fA-F]{4})/g, "\\\\");
 }
 
 // Defensive JSON parse for Gemini responses. `responseMimeType=application/json`
