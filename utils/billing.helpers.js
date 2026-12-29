@@ -154,6 +154,29 @@ export async function ensureRecurringPriceByPlanId(
 
   // 1) Ensure product
   let productId = plan.stripeProductId;
+
+  // Validate the cached product id still exists in the current Stripe
+  // account. If the secret key was rotated between Stripe accounts (test
+  // vs live, or a swap to a new developer account), the cached id is
+  // dead — clear it along with the cached price ids so they get rebuilt
+  // against the current account instead of surfacing as a 400 further
+  // down the stack.
+  if (productId) {
+    try {
+      await stripe.products.retrieve(productId);
+    } catch (err) {
+      if (err?.code === "resource_missing") {
+        productId = null;
+        plan.stripeProductId = undefined;
+        plan.stripePriceMonthly = undefined;
+        plan.stripePriceYearly = undefined;
+        await plan.save();
+      } else {
+        throw err;
+      }
+    }
+  }
+
   if (!productId) {
     const product = await stripe.products.create({
       name: plan.name || `Plan ${plan._id}`,
