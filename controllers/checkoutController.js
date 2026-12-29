@@ -8,8 +8,14 @@ export async function upsertCustomer(userId, payload = {}) {
   if (!user) throw new Error("User not found");
 
   if (user.stripeCustomerId) {
-    await stripe.customers.update(user.stripeCustomerId, payload);
-    return user.stripeCustomerId;
+    try {
+      await stripe.customers.update(user.stripeCustomerId, payload);
+      return user.stripeCustomerId;
+    } catch (err) {
+      // Stored customer belongs to a different Stripe account (key rotation
+      // or account swap). Fall through to recreate in the current account.
+      if (err?.code !== "resource_missing") throw err;
+    }
   }
   const customer = await stripe.customers.create(payload);
   user.stripeCustomerId = customer.id;

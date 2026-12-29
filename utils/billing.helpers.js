@@ -84,10 +84,22 @@ export async function upsertCustomer(userId, payload = {}) {
 
   let customer;
   if (user.stripeCustomerId) {
-    customer = await stripe.customers.update(
-      user.stripeCustomerId,
-      stripeInput
-    );
+    try {
+      customer = await stripe.customers.update(
+        user.stripeCustomerId,
+        stripeInput
+      );
+    } catch (err) {
+      // Stored customer belongs to a different Stripe account (key rotation
+      // or account swap). Recreate in the current account and rebind.
+      if (err?.code === "resource_missing") {
+        customer = await stripe.customers.create(stripeInput);
+        user.stripeCustomerId = customer.id;
+        await user.save();
+      } else {
+        throw err;
+      }
+    }
   } else {
     customer = await stripe.customers.create(stripeInput);
     user.stripeCustomerId = customer.id;
